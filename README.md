@@ -1,0 +1,160 @@
+# inkling2-sm120-lossless-tuning
+
+Lossless SM120 (NVIDIA GeForce RTX 5090 / Blackwell) inference optimizations and serving recipe for the **untouched official [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini)** checkpoint paired with [`incoai/Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2) (`k=7`) on vLLM `0.34.1rc1+`, with **204,800 tokens (200K) of lossless BF16 KV cache** on a single 32 GB GPU.
+
+All target model weights (NVFP4 + MXFP8 coda tail), target `lm_head` weights, and KV cache remain **100% untouched and lossless**. Every optimization targets kernel efficiency, drafter memory traffic, CUDA-graph launch/overlap overhead, and safe NVML clock/GDDR7 ECC tuning within the factory 575 W power cap.
+
+## Headline Results (1x Water-Cooled RTX 5090, <= 575 W Cap, 200K BF16 KV)
+
+| Benchmark | Concurrency | Throughput | TTFT | LocalMaxxing Run / Notes |
+| --- | :---: | ---: | ---: | --- |
+| Greedy decode (`tools/bench_decode.py`, `reason` 256 tok) | 1 | **678.1 tok/s** | 88 ms | 8.17 ms/step, bit-exact SHA256 vs stock clocks |
+| Greedy decode (`tools/bench_decode.py`, `reason` 1024 tok) | 1 | **631.5 tok/s** (633.1 peak) | 89 ms | 8.22 ms/step, bit-exact SHA256 (`bca1d17221889667`) |
+| Greedy decode (`tools/bench_decode.py`, `code` 1024 tok) | 1 | **444.1 tok/s** | 89 ms | 8.63 ms/step, bit-exact SHA256 (`a646e0d726adebe7`) |
+| LocalMaxxing `reasoning-v1` (`verified=true`) | 1 | **514.5 tok/s** | 95.7 ms | `cmx3uog3t001zpc01q81r5syn` (APPROVED, verified) |
+| LocalMaxxing `code-v1` (`verified=true`) | 1 | **467.1 tok/s** | 94.7 ms | `cmx3uogw50022pc01u41njezn` (APPROVED, verified) |
+| LocalMaxxing `reasoning-v1` multi-stream | 4 | **1,082.7 tok/s** (1,249.0 peak) | 192.0 ms | `cmx3u8ptv000ipc01pd529w74` (APPROVED) |
+| LocalMaxxing `reasoning-v1` multi-stream | 8 | **1,756.9 tok/s** (1,774.5 peak) | 289.3 ms | `cmx3u94jv000lpc01f3nzannt` (APPROVED) |
+| LocalMaxxing `code-v1` multi-stream | 8 | **1,673.5 tok/s** (1,743.0 peak) | 198.9 ms | `cmx3ua4rq000rpc01y8j9cti6` (APPROVED) |
+| LocalMaxxing `reasoning-v1` multi-stream | 12 | **2,209.7 tok/s** (2,362.9 peak) | 287.7 ms | `cmx3u9kyq000opc01j4nbuehw` (APPROVED) |
+| LocalMaxxing 15-cell Inference Matrix (prefill) | 1 | **16,959 tok/s @ 32K** / **11,148 tok/s @ 128K** | 1.90 s / 11.54 s | [`cmx3ujjcv001bpc01alyyzvvv`](https://www.localmaxxing.com/en/inference-benchmarks/cmx3ujjcv001bpc01alyyzvvv) |
+
+### KV-Cache Context Sweep (204,800 Lossless BF16 KV)
+
+| Context Prompt | Output tok/s | TTFT | LocalMaxxing ID |
+| ---: | ---: | ---: | --- |
+| 16,384 tok | 344.0 tok/s | 140.7 ms | `cmx3uohk60025pc01tbgg1krb` |
+| 32,768 tok | 357.8 tok/s | 196.1 ms | `cmx3uojxi0028pc010p3e7o8u` |
+| 65,536 tok | 274.7 tok/s | 273.7 ms | `cmx3uokrs002bpc01objkubja` |
+| 131,072 tok | 253.9 tok/s | 491.9 ms | `cmx3uor1u002epc01naywk13v` |
+| 180,224 tok | 260.5 tok/s | 657.6 ms | `cmx3uorsn002kpc019i8b990f` |
+
+## What This Overlay Optimizes
+
+Every optimization in [`apply_sm120_turbo.py`](apply_sm120_turbo.py) and [`sm120_dflash_opt.py`](sm120_dflash_opt.py) is reversible and controlled via environment variables:
+
+1. **SM120 FP8 DFlash2 Body, Conv, KV, and Selector Linears (`VLLM_SM120_DFLASH_BODY=fp8`)**
+   - Quantizes all 33 DFlash2 drafter linear projections (5-layer draft body, gated conv projections, selector, and `_fused_kv_weight` split into `_context_kv_proj`) to FP8 at load time.
+   - Uses a fused atomic split-K FP8 kernel (`_fp8_mm_fused_splitk_kernel`) for narrow-N projections and separate row-quantized FP8 GEMM for wide-N projections.
+   - Because speculative verification is mathematically exact against the untouched target model, drafter quantization cannot alter target output distribution.
+2. **SM120 NVFP4 DFlash2 `lm_head` + FlashInfer `batched_topk` (`VLLM_SM120_DFLASH_LM_HEAD=nvfp4`)**
+   - Packs a dedicated NVFP4 copy of the drafter `lm_head` (`BN=128, BK=256, num_stages=3`, BF16 output) while leaving the shared target `lm_head.weight` completely untouched.
+   - Replaces PyTorch `torch.topk` (35 us) with FlashInfer `batched_topk` (13.3 us) for draft argmax selection.
+3. **Native SM120 Hardware MXFP8 MoE Kernel (`VLLM_SM120_MXFP8_NATIVE=1`)**
+   - Replaces the software BF16-dequantization fallback on Inkling-2-Mini's MXFP8 coda-tail MoE experts with native SM120 `tl.dot_scaled(..., "e4m3")` tensor-core MMA (`1,641 GB/s`, saving ~60 us/step).
+4. **Target Kernel Streaming & Launch-Overlap Polish**
+   - **Single-dot `_qkv_bmm_kernel` fast path:** adds an `if b_lo == b_hi:` branch eliminating redundant split-batch masking (`1,575 GB/s`, saving ~17 us/step, bit-exact).
+   - **Fused target `lm_head` + softcap + `org_vocab` slice (`_ll_gemm_softcap_kernel`):** folds `30.0 * tanh(x / 30.0)` and `org_vocab=200058` slicing directly into the lossless BF16 `lm_head` epilogue (`501.6 us` at OC clocks, `1,838 GB/s`, eliminating 3 full-vocab elementwise passes, saving ~19 us/step).
+   - **`eviction_policy="evict_first"`** on `_expert_gemm` and `_ll_gemm_kernel` streaming weights so large single-use weight slabs do not thrash L2 activations and KV lines.
+   - **Programmatic Dependent Launch (PDL) `gdc_launch_dependents()`** completed on `_expert_gemm`, `_mxfp8_gemm_native`, `_attn_res_row_kernel`, `_sconv_kernel`, and `_dflash2_grouped_conv_kernel`.
+5. **Memory Budget & Long-Context Geometry**
+   - Uses `VLLM_SCONV_TAIL=1` + `--compilation-config.max_cudagraph_capture_size=96` (0.27 GiB CUDA-graph overhead, keeping `c=1..12` inside captured CUDA graphs) to fit **205,422 lossless BF16 KV tokens** (`--max-model-len 204800`) inside 32 GB GDDR7.
+
+## Ablation Progression (`tools/bench_decode.py`, Greedy `temp=0`, 1024 tok)
+
+| Stage | `reason` (1024 tok) | `code` (1024 tok) | Step Time | Context / KV | Notes |
+| --- | ---: | ---: | ---: | --- | --- |
+| Baseline vLLM + DFlash2 (`k=7`, stock clocks) | 504.5 tok/s | 339.8 tok/s | 10.00 ms | 204,800 BF16 | Upstream SM120 kernels + DFlash2 bugfixes |
+| + Phase 1 (NVFP4 DFlash `lm_head`, FP8 DFlash body, PDL, FlashInfer `batched_topk`) | 561.7 tok/s (+11.3%) | 396.2 tok/s (+16.6%) | 9.21 ms | 204,800 BF16 | Target model untouched |
+| + Phase 2 (Native MXFP8 MoE, single-dot QKV BMM, fused target `lm_head` softcap, `evict_first`, full PDL) | 580.3 tok/s (+15.0%) | 407.2 tok/s (+19.9%) | 8.96 ms | 204,800 BF16 | Target model untouched |
+| + Safe Water-Cooled OC (`+300 MHz` core, `+5500` effective GDDR7, `<= 575 W` cap) | **631.5 tok/s (+25.2%)** | **444.1 tok/s (+30.7%)** | **8.22 ms** | 204,800 BF16 | Bit-exact greedy SHA256 vs stock clocks; 26-47 C |
+
+### Rejected Alternatives (Measured Head-to-Head)
+
+- **Built-in DSpark (`k=7`) vs DFlash2 (`k=7`):** DSpark measured 386.9 tok/s (`reason`) / 318.3 tok/s (`code`) / 359.0 tok/s (`reasoning-v1`) / 190,202 KV tokens. DFlash2 beat DSpark by **+33% to +55%** across every workload while freeing **+15K more lossless BF16 KV tokens**.
+- **FP8 KV cache (262K / 343K tokens) vs Lossless BF16 KV (204,800 tokens):** Enabling FP8 KV added **+1.00 ms/step** (~41 tok/s slower at `c=1`) on Inkling-2-Mini's attention path. Lossless BF16 KV at 200K delivers both higher speed and zero KV quantization error.
+- **Custom SM120a CUDA C++ (`nvcc 13.1 -arch=sm_120a`, `cvt.rn.f16x2.e2m1x2`) vs Triton `_expert_gemm`:** A cold-L2 multi-buffer CUDA-graph microbenchmark proved upstream Triton `_expert_gemm` already achieves **1,617 GB/s** (`w13`) and **1,525 GB/s** (`w2`) at stock clocks (86% to 95% of physical GDDR7 streaming bandwidth), confirming the NVFP4 MoE inner loop is hardware memory-bandwidth bound rather than codegen bound.
+
+## Quality & Long-Context Verification Gate (`vllm-honest-bench`)
+
+Verified end-to-end on the overclocked champion configuration (`204,800` lossless BF16 KV, `3,270 MHz` core / `16,551 MHz` GDDR7, `<= 575 W` cap):
+
+| Check | Result |
+| --- | --- |
+| MMLU-1140 (letter-logit) | **79.12%** (902 / 1140, 0 errors) |
+| GSM8K-200 (chat) | **98.0%** (invalid rate 0.010) |
+| Golden answers | **14 / 14 PASS** |
+| Format integrity & repetition census | **PASS** (max 1x across 265 words) |
+| Agentic + multimodal suite | **4 / 4 PASS** (`tool_roundtrip`, `parallel_tools`, `json_schema`, `vision_input`) |
+| Long-context cold / warm needle recall (16K) | **9/9 cold, 9/9 warm** (454.4 tok/s decode) |
+| Long-context cold / warm needle recall (32K) | **9/9 cold, 9/9 warm** (418.5 tok/s decode, 0.156 s warm TTFT) |
+| Long-context cold / warm needle recall (64K) | **6/6 cold, 3/3 warm** (478.2 tok/s decode, 8,877 tok/s prefill) |
+| Long-context cold / warm needle recall (128K) | **6/6 cold, 6/6 warm** (411.8 tok/s decode, 8,996 tok/s prefill, 0.423 s warm TTFT) |
+| Long-context cold / warm needle recall (184K) | **6/6 cold, 6/6 warm** (394.2 tok/s decode, 7,982 tok/s prefill) |
+| Sustained GPU telemetry (17.5 min run, 351 s active) | Avg 432 W (575 W cap), SM avg 3,165 MHz, **max 47 C** |
+
+## Quickstart
+
+### 1. Tested Software Stack
+
+- **GPU:** 1x NVIDIA GeForce RTX 5090 (32 GB GDDR7, SM120 Blackwell)
+- **vLLM:** `0.34.1rc1.dev406+gb85d60658` (or newer Inkling-2-Mini build)
+- **PyTorch / Triton / FlashInfer:** `torch 2.14.0+cu130`, `triton 3.8.0`, `flashinfer 0.7.6` (with `sm120f` cubins; set `FLASHINFER_DISABLE_VERSION_CHECK=1`)
+- **DFlash2 base fixes:** apply [`TheInfamousJrod/inkling2-dflash2-vllm`](https://github.com/TheInfamousJrod/inkling2-dflash2-vllm) (`apply_dflash2_patches.py`) first on a copied `vllm/` overlay directory so DFlash2 CUDA-graph capture, token-masking, and `VLLM_SCONV_TAIL=1` support are active.
+
+### 2. Build the Patched Overlay
+
+```bash
+# Copy site-packages/vllm into a standalone overlay directory
+export OVERLAY="$PWD/overlay_sm120_turbo"
+mkdir -p "$OVERLAY"
+cp -a "$(python -c 'import vllm, pathlib; print(pathlib.Path(vllm.__file__).parent)')" "$OVERLAY/vllm"
+
+# Step 1: Apply upstream DFlash2 bugfixes + VLLM_SCONV_TAIL=1 from inkling2-dflash2-vllm
+python3 /path/to/inkling2-dflash2-vllm/apply_dflash2_patches.py --vllm-dir "$OVERLAY/vllm"
+
+# Step 2: Apply SM120 Turbo lossless overlay from this repo
+python3 apply_sm120_turbo.py --vllm-dir "$OVERLAY/vllm"
+```
+
+### 3. Serve at 200K Lossless BF16 Context
+
+```bash
+OVERLAY="$PWD/overlay_sm120_turbo" bash examples/serve_rtx5090_200k.sh
+```
+
+> **Tip (Warmup):** If measuring cold-start TTFT immediately after startup, send 2-3 cache-busted warmup prompts across 64 to 384 tokens so Triton JIT and FlashInfer caches finish compiling before timing.
+
+### 4. Benchmark Deterministic Speed & Bit-Exactness
+
+```bash
+python3 tools/bench_decode.py --base-url http://127.0.0.1:8010 --model inkling-2-mini --max-tokens 1024
+```
+
+### 5. Optional Safe NVML Clock & GDDR7 ECC Tuning (`<= 575 W`)
+
+`tools/tune_5090_clocks.py` sweeps GDDR7 memory offsets and graphics clock offsets via `nvmlDeviceSetClockOffsets` (P0 and P2), enforces the factory `<= 575 W` power limit and a `65 C` safety ceiling, verifies deterministic BF16 GEMM checksums at every step, and detects GDDR7 ECC retry plateaus automatically:
+
+```bash
+# Automated ECC-clean sweep (backs off for stability margin)
+sudo python3 tools/tune_5090_clocks.py --sweep
+
+# Or apply a known-good profile explicitly
+sudo python3 tools/tune_5090_clocks.py --gpc 300 --mem 5500
+
+# Read-only streaming bandwidth & telemetry check (no sudo)
+python3 tools/tune_5090_clocks.py --check
+
+# Reset to stock 0/0 offsets anytime
+sudo python3 tools/tune_5090_clocks.py --reset
+```
+
+On our water-cooled RTX 5090, GDDR7 scaled linearly with zero ECC retries up to `+6000` effective (`1,836.6 GB/s`, +20.4% vs stock `1,525.6 GB/s`). Backing off to `+300 MHz` core / `+5500` effective memory (`3,270-3,300 MHz` core / `16,551 MHz` GDDR7, `1,812.4 GB/s`, +18.8%) produced bit-exact greedy SHA256 outputs while running at 26-47 C under sustained load.
+
+## Repository Layout
+
+- [`sm120_dflash_opt.py`](sm120_dflash_opt.py) - SM120 FP8 drafter body/conv/kv/selector kernels, NVFP4 drafter `lm_head` kernel, and FlashInfer `batched_topk` hook.
+- [`apply_sm120_turbo.py`](apply_sm120_turbo.py) - Idempotent patcher applying the complete SM120 Turbo v2 overlay to a copied `vllm/` directory.
+- [`examples/serve_rtx5090_200k.sh`](examples/serve_rtx5090_200k.sh) - Production single-RTX-5090 serving script (204,800 lossless BF16 KV, `CG=96`, DFlash2 `k=7`, tool + reasoning parsers).
+- [`tools/tune_5090_clocks.py`](tools/tune_5090_clocks.py) - Safe NVML clock-offset & GDDR7 ECC/bandwidth sweep utility (`<= 575 W` cap).
+- [`tools/bench_decode.py`](tools/bench_decode.py) - Deterministic greedy decode speed, acceptance rate, step-time, and SHA256 probe.
+
+## Related Repositories & Credits
+
+- [`TheInfamousJrod/inkling2-dflash2-vllm`](https://github.com/TheInfamousJrod/inkling2-dflash2-vllm) - Upstream DFlash2 vLLM bugfixes and SM86 (RTX 3090) serving recipe.
+- [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) - Official base checkpoint.
+- [`incoai/Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2) - DFlash2 speculative draft model.
+
+## License
+
+Apache-2.0. See [`LICENSE`](LICENSE).
