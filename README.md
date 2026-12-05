@@ -4,7 +4,19 @@ Lossless SM120 (NVIDIA GeForce RTX 5090 / Blackwell) inference optimizations and
 
 All target model weights (NVFP4 + MXFP8 coda tail), target `lm_head` weights, and KV cache remain **100% untouched and lossless**. Every optimization targets kernel efficiency, drafter memory traffic, CUDA-graph launch/overlap overhead, and safe NVML clock/GDDR7 ECC tuning within the factory 575 W power cap.
 
-## Headline Results (1x Water-Cooled RTX 5090, <= 575 W Cap, 200K BF16 KV)
+## Wave 2 SM120 Upgrade (CIRU + THP UVA + `vllm#70473`: 1M + Vision + DFlash2 & 321K Official BF16 KV)
+
+Full Wave 2 architecture notes and launch commands live in [`docs/WAVE2_CIRU_UVA_1M.md`](docs/WAVE2_CIRU_UVA_1M.md). Combining bit-exact THP UVA host offload (`embed_tokens` + DFlash2 `candidate_selector`, reclaiming `1.13 GB` VRAM), CIRU Blackwell v3 kernels (`FP8` dense attention + `NVFP4` KV), BF16 FlashInfer `batched_topk` with post-topk softcap, and upstream `vllm#70473` short-conv prefix-cache deferral yields two verified Wave 2 champions on a single 32 GB RTX 5090 (`<= 575 W` cap):
+
+| Wave 2 Configuration (1x RTX 5090, <= 575 W) | Context / KV Pool | Step (ms) | LMX R1 / C1 (Verified) | SPEED-Bench 1k c1/c2/c4 & 16k c1 | Recall | MMLU / GSM8K / HumanEval+ | Max Temp |
+| --- | --- | ---: | --- | --- | --- | --- | ---: |
+| **Champion B (`jcbtc/Inkling-2-Mini-CIRU-512K-1M-NVFP4-KV`)** | **1M** (`1,163,352` NVFP4 KV) + Vision + DF2 | **7.82** | **568.5** / **498.0** (c12: 2,152.1) | **268.4 / 391.2 / 571.3** & **206.2** | **81/81 (100%)** @ 1,008K | **79.56%** / 97.5% / 88.41% | **52 C** |
+| **Champion A (`thinkingmachines/Inkling-2-Mini` Official)** | **256K** (`321,198` BF16 KV, +56.4%) + Vision + DF2 | **8.04** | **549.3** / 460.1 (peak 613.3 / 700.2) | 203.6 / 413.0 / 421.5 & 155.5* | **72/72 (100%)** @ 240K | 79.21% / 96.0% / **89.02%** | 54 C |
+| *Wave 1 Reference (`thinkingmachines/Inkling-2-Mini`, 100% lossless)* | 200K (`205,422` BF16 KV) + Vision + DF2 | 8.22-8.68 | 514.5 / 467.1 (c12: 2,209.7) | 199.6 / 441.0 / 430.5 & 162.2 | 36/36 (100%) @ 184K | 79.12% / 98.0% / - | 47 C |
+
+*Set `INKLING_SM120_NVFP4_SPLITK=0` in Wave 2 launch scripts to avoid Triton JIT batch stalls. Toggling `INKLING_SM120_NVFP4_KV=1` on untouched official `thinkingmachines/Inkling-2-Mini` also fits full **1M context (`1,055,806` KV tokens, `1.01x` @ 1M) + Vision + DFlash2** on a single 32 GB card.
+
+## Headline Results (Wave 1: 100% Weight-Lossless, 1x Water-Cooled RTX 5090, <= 575 W Cap, 200K BF16 KV)
 
 | Benchmark | Concurrency | Throughput | TTFT | LocalMaxxing Run / Notes |
 | --- | :---: | ---: | ---: | --- |
@@ -145,7 +157,10 @@ On our water-cooled RTX 5090, GDDR7 scaled linearly with zero ECC retries up to 
 
 - [`sm120_dflash_opt.py`](sm120_dflash_opt.py) - SM120 FP8 drafter body/conv/kv/selector kernels, NVFP4 drafter `lm_head` kernel, and FlashInfer `batched_topk` hook.
 - [`apply_sm120_turbo.py`](apply_sm120_turbo.py) - Idempotent patcher applying the complete SM120 Turbo v2 overlay to a copied `vllm/` directory.
-- [`examples/serve_rtx5090_200k.sh`](examples/serve_rtx5090_200k.sh) - Production single-RTX-5090 serving script (204,800 lossless BF16 KV, `CG=96`, DFlash2 `k=7`, tool + reasoning parsers).
+- [`examples/serve_rtx5090_200k.sh`](examples/serve_rtx5090_200k.sh) - Wave 1 100% weight-lossless serving script (204,800 BF16 KV, `CG=96`, DFlash2 `k=7`).
+- [`examples/serve_rtx5090_wave2_1m_ciru_nvfp4kv.sh`](examples/serve_rtx5090_wave2_1m_ciru_nvfp4kv.sh) - Wave 2 Champion B serving script (1M NVFP4 KV, `1,163,352` tokens + Vision + DFlash2 `k=7`, `568.5 tok/s` R1).
+- [`examples/serve_rtx5090_wave2_256k_bf16kv.sh`](examples/serve_rtx5090_wave2_256k_bf16kv.sh) - Wave 2 Champion A serving script (untouched official weights, `321,198` BF16 KV + Vision + DFlash2 `k=7`, `549.3 tok/s` R1).
+- [`docs/WAVE2_CIRU_UVA_1M.md`](docs/WAVE2_CIRU_UVA_1M.md) - Full Wave 2 CIRU + THP UVA + FlashInfer `batched_topk` + `vllm#70473` build and ablation notes.
 - [`tools/tune_5090_clocks.py`](tools/tune_5090_clocks.py) - Safe NVML clock-offset & GDDR7 ECC/bandwidth sweep utility (`<= 575 W` cap).
 - [`tools/bench_decode.py`](tools/bench_decode.py) - Deterministic greedy decode speed, acceptance rate, step-time, and SHA256 probe.
 
