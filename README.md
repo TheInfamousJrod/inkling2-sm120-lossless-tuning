@@ -149,9 +149,13 @@ On our water-cooled RTX 5090, GDDR7 scaled linearly with zero ECC retries up to 
 - [`tools/tune_5090_clocks.py`](tools/tune_5090_clocks.py) - Safe NVML clock-offset & GDDR7 ECC/bandwidth sweep utility (`<= 575 W` cap).
 - [`tools/bench_decode.py`](tools/bench_decode.py) - Deterministic greedy decode speed, acceptance rate, step-time, and SHA256 probe.
 
-## Related Repositories & Credits
+## Related Repositories, Mirrors & Credits
 
+- **Interactive Hardware x Model Benchmark Hub:** [GitHub Repo](https://github.com/TheInfamousJrod/local-llm-hardware-benchmarks) | [Live GitHub Pages](https://theinfamousjrod.github.io/local-llm-hardware-benchmarks/) | [Live HF Space](https://huggingface.co/spaces/ronburgundyswanson/local-llm-hardware-benchmarks) | [HF Benchmark Dataset](https://huggingface.co/datasets/ronburgundyswanson/local-llm-hardware-benchmarks-data)
+- **Hugging Face Mirror & Collection:** [`ronburgundyswanson/inkling2-sm86-sm120-lossless-tuning`](https://huggingface.co/datasets/ronburgundyswanson/inkling2-sm86-sm120-lossless-tuning) | [Full Toolkit Collection](https://huggingface.co/collections/ronburgundyswanson/local-llm-hardware-benchmarks-and-vllm-tuning-toolkits-6b1474aa4df96aab3c8ed7f6)
+- [`TheInfamousJrod/qwen4-35b-a3b-sm86-sm120-tuning`](https://github.com/TheInfamousJrod/qwen4-35b-a3b-sm86-sm120-tuning) - Qwen4-35B-A3B SM86 & SM120 (1x RTX 5090 1M + Vision) tuning toolkit.
 - [`TheInfamousJrod/inkling2-dflash2-vllm`](https://github.com/TheInfamousJrod/inkling2-dflash2-vllm) - Upstream DFlash2 vLLM bugfixes and SM86 (RTX 3090) serving recipe.
+- [`TheInfamousJrod/inkling2-sm86-lossless-tuning`](https://github.com/TheInfamousJrod/inkling2-sm86-lossless-tuning) - Lossless SM86 (RTX 3090) tuning toolkit.
 - [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) - Official base checkpoint.
 - [`incoai/Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2) - DFlash2 speculative draft model.
 
