@@ -10,9 +10,21 @@ Full Wave 2 architecture notes and launch commands live in [`docs/WAVE2_CIRU_UVA
 
 | Wave 2 Configuration (1x RTX 5090, <= 575 W) | Context / KV Pool | Step (ms) | LMX R1 / C1 (Verified) | SPEED-Bench 1k c1/c2/c4 & 16k c1 | Recall | MMLU / GSM8K / HumanEval+ | Max Temp |
 | --- | --- | ---: | --- | --- | --- | --- | ---: |
-| **Champion B (`jcbtc/Inkling-2-Mini-CIRU-512K-1M-NVFP4-KV`)** | **1M** (`1,163,352` NVFP4 KV) + Vision + DF2 | **7.82** | **568.5** / **498.0** (c12: 2,152.1) | **268.4 / 391.2 / 571.3** & **206.2** | **81/81 (100%)** @ 1,008K | **79.56%** / 97.5% / 88.41% | **52 C** |
+| **Champion B (`jcbtc/Inkling-2-Mini-CIRU-512K-1M-NVFP4-KV`)** | **1M** (`1,163,352` NVFP4 KV) + Vision + DF2 | **7.82** | **578.9** / **543.8** (local c12: 2,152.1) | **407.1 / 615.6 / 712.9** & **250.5** | **81/81 (100%)** @ 1,008K | **79.56%** / 97.5% / 88.41% | **52 C** |
 | **Champion A (`thinkingmachines/Inkling-2-Mini` Official)** | **256K** (`321,198` BF16 KV, +56.4%) + Vision + DF2 | **8.04** | **549.3** / 460.1 (peak 613.3 / 700.2) | 203.6 / 413.0 / 421.5 & 155.5* | **72/72 (100%)** @ 240K | 79.21% / 96.0% / **89.02%** | 54 C |
-| *Wave 1 Reference (`thinkingmachines/Inkling-2-Mini`, 100% lossless)* | 200K (`205,422` BF16 KV) + Vision + DF2 | 8.22-8.68 | 514.5 / 467.1 (c12: 2,209.7) | 199.6 / 441.0 / 430.5 & 162.2 | 36/36 (100%) @ 184K | 79.12% / 98.0% / - | 47 C |
+| **Prime v1.1 (`nokeepai/Inkling-2-Mini-Prime`, `ea1732e3`)** | **1M** (`1,055,806` NVFP4 KV) + Vision + DF2 | **7.96** | 353.5 / **610.9** (local c4: 1,041.2) | **352.6 / 504.4 / 565.7** & **212.0** | **1M LMX KV sweep** | **79.91%** / **99.0%** / **91.85%** | **46 C** |
+| *Wave 1 Reference (`thinkingmachines/Inkling-2-Mini`, 100% lossless)* | 200K (`205,422` BF16 KV) + Vision + DF2 | 8.22-8.68 | 514.5 / 467.1 (local c12: 2,209.7) | 199.6 / 441.0 / 430.5 & 162.2 | 36/36 (100%) @ 184K | 79.12% / 98.0% / - | 47 C |
+
+### Dec 11, 2026 SM120 Cross-Engine & Official Prime Matrix Update (`<= 575 W`, `30-36 C`, `0` Xids)
+
+| Engine / Stack (`1x RTX 5090`) | Model & KV / Ctx | Exact NLL vs Pure BF16 Gold | Verified `b=1` R1 / C1 (`out=1024`) | Matrix / Concurrency / Notes |
+| --- | --- | --- | --- | --- |
+| **`Basalt v0.7.3`** (Native SM120, `incoai` 5L DF2) | `thinkingmachines/Inkling-2-Mini`, `512K FP8 KV` + Vision (`23.3 GiB`) | **`0.8536`** (`-0.0034`, **`97.53%`** top-1) | `483.6` / **`636.7`** (`cmxjepoqv008zqs01dp0vvshk`) | **#1 Verified Official C1 (`+110.5` over prior leader)**; local `901.5 R4 / 991.9 C4` (`1M NVFP4`: `1,039.5 C4`). |
+| **`Basalt v0.7.3`** (Native SM120, `incoai` 5L DF2) | `nokeepai/Inkling-2-Mini-Prime`, `512K FP8 KV` + Vision (`21.3 GiB`) | **`0.8731`** (`-0.0056`, **`97.13%`** top-1) | **`453.9`** (`cmxjf9hdo009cqs01w6k074lx`) / `576.6` | **#1 Verified Prime R1 (`+100.4` / `+28.4%` over Wave 2 `353.5`)**. |
+| **`vLLM Wave 2 Prime`** (`0.34.1rc1` + `sm120-wave2-prime`) | `nokeepai/Inkling-2-Mini-Prime`, `512K NVFP4 KV` (`644.9K` pool) + Vision | `0.8875` (`+0.0088`, `95.70%` top-1) | `c1_0=275.9` (`115.5 st/s`) | **First-ever Official `1x 5090` Prime 15/15 Matrix (`cmxjgvdxn00bpqs01cvza2t1u`)**: `c8_0=1,022.5`, `c8_16k=919.8`, `pf_32k=16,952`. |
+| `vLLM dev839` + `superninjv` + `RedHatAI` 3L FP8 | `thinkingmachines/Inkling-2-Mini`, `163K FP8 KV` + Vision | `0.8840` (`+0.0053`, `96.72%` top-1) | `457.7` / `396.9` (local) | Eliminated mid-run Triton recompile stalls; local **`911.6 C4 / 1,488.6-1,499.6 C8`**. |
+| **`ExLlamaV3 v1.7.2`** (`#713`, `incoai` 5L DF2) | `peasantsmith/Inkling-2-Mini-exl3-4.0bpw`, `131K Q8 KV` (`21.4 GiB`) | **`0.8800`** (`+0.0013`, **`96.83%`** top-1) | **`226.9`** (`cmxjgznt700c9qs01s9k8f78p`) / **`230.4`** (`cmxjgzoqa00ccqs01ecdzlvjf`) | Ultra-compact `524K Q4` fits in `24.6 GB`; SM120-native Basalt/vLLM run `2.5x-2.8x` faster. |
+| *Quality-Gate Rejection: `Alexintosh/Frankengine`* | `thinkingmachines/Inkling-2-Mini` (`ingine-serve`) | **FAIL: `1.88-1.89`** (`+1.00`, `68-70%` top-1) | Rejected (0 submits) | Failed both 977-tok BF16 gold gate AND its own `ingine-validate` decode suite (`KL 3.121 / 51.5%`, repetition loops). |
 
 *Set `INKLING_SM120_NVFP4_SPLITK=0` in Wave 2 launch scripts to avoid Triton JIT batch stalls. Toggling `INKLING_SM120_NVFP4_KV=1` on untouched official `thinkingmachines/Inkling-2-Mini` also fits full **1M context (`1,055,806` KV tokens, `1.01x` @ 1M) + Vision + DFlash2** on a single 32 GB card.
 
@@ -25,10 +37,10 @@ Full Wave 2 architecture notes and launch commands live in [`docs/WAVE2_CIRU_UVA
 | Greedy decode (`tools/bench_decode.py`, `code` 1024 tok) | 1 | **444.1 tok/s** | 89 ms | 8.63 ms/step, bit-exact SHA256 (`a646e0d726adebe7`) |
 | LocalMaxxing `reasoning-v1` (`verified=true`) | 1 | **514.5 tok/s** | 95.7 ms | `cmx3uog3t001zpc01q81r5syn` (APPROVED, verified) |
 | LocalMaxxing `code-v1` (`verified=true`) | 1 | **467.1 tok/s** | 94.7 ms | `cmx3uogw50022pc01u41njezn` (APPROVED, verified) |
-| LocalMaxxing `reasoning-v1` multi-stream | 4 | **1,082.7 tok/s** (1,249.0 peak) | 192.0 ms | `cmx3u8ptv000ipc01pd529w74` (APPROVED) |
-| LocalMaxxing `reasoning-v1` multi-stream | 8 | **1,756.9 tok/s** (1,774.5 peak) | 289.3 ms | `cmx3u94jv000lpc01f3nzannt` (APPROVED) |
-| LocalMaxxing `code-v1` multi-stream | 8 | **1,673.5 tok/s** (1,743.0 peak) | 198.9 ms | `cmx3ua4rq000rpc01y8j9cti6` (APPROVED) |
-| LocalMaxxing `reasoning-v1` multi-stream | 12 | **2,209.7 tok/s** (2,362.9 peak) | 287.7 ms | `cmx3u9kyq000opc01j4nbuehw` (APPROVED) |
+| Local multi-stream `reasoning-v1` (non-LMX) | 4 | **1,082.7 tok/s** (1,249.0 peak) | 192.0 ms | Local multi-stream benchmark (LMX speed tests are `b=1` only) |
+| Local multi-stream `reasoning-v1` (non-LMX) | 8 | **1,756.9 tok/s** (1,774.5 peak) | 289.3 ms | Local multi-stream benchmark |
+| Local multi-stream `code-v1` (non-LMX) | 8 | **1,673.5 tok/s** (1,743.0 peak) | 198.9 ms | Local multi-stream benchmark |
+| Local multi-stream `reasoning-v1` (non-LMX) | 12 | **2,209.7 tok/s** (2,362.9 peak) | 287.7 ms | Local multi-stream benchmark |
 | LocalMaxxing 15-cell Inference Matrix (prefill) | 1 | **16,959 tok/s @ 32K** / **11,148 tok/s @ 128K** | 1.90 s / 11.54 s | [`cmx3ujjcv001bpc01alyyzvvv`](https://www.localmaxxing.com/en/inference-benchmarks/cmx3ujjcv001bpc01alyyzvvv) |
 
 ### KV-Cache Context Sweep (204,800 Lossless BF16 KV)
