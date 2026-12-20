@@ -15,6 +15,17 @@ Full Wave 2 architecture notes and launch commands live in [`docs/WAVE2_CIRU_UVA
 | **Prime v1.1 (`nokeepai/Inkling-2-Mini-Prime`, `ea1732e3`)** | **1M** (`1,055,806` NVFP4 KV) + Vision + DF2 | **7.96** | 353.5 / **610.9** (local c4: 1,041.2) | **352.6 / 504.4 / 565.7** & **212.0** | **1M LMX KV sweep** | **79.91%** / **99.0%** / **91.85%** | **46 C** |
 | *Wave 1 Reference (`thinkingmachines/Inkling-2-Mini`, 100% lossless)* | 200K (`205,422` BF16 KV) + Vision + DF2 | 8.22-8.68 | 514.5 / 467.1 (local c12: 2,209.7) | 199.6 / 441.0 / 430.5 & 162.2 | 36/36 (100%) @ 184K | 79.12% / 98.0% / - | 47 C |
 
+### Dec 19, 2026: `2x RTX 5060 Ti 16 GB` `vLLM` Cross-Pollination (`humming v0.1.21.post1` + `PR#75384` + `PR#75861` Ablation, `0` Xids)
+
+Testing `vLLM 0.35.0rc1.dev840+g962c5de10` with `humming v0.1.21.post1`, `PR#75384`, `_w13_align_cache`, and `PR#75861` (`VLLM_SM120_36_SPLITS=4`, Card A OC `+375/+5750` `P0 16,876 MHz`, Card B stock `P0 14,001 MHz`, `160K` BF16 KV + Vision, `iters=7`, `verifiedRun=True`, `APPROVED`):
+
+| Model / Drafter (`RedHatAI` Dec 18) | `#75861` | Verified `R1 / C1` (tok/s) | Prefill `R1 / C1` | Greedy Parity | Power / Max Core / VRAM | LocalMaxxing IDs |
+| --- | :---: | ---: | ---: | --- | --- | --- |
+| **`thinkingmachines/Inkling-2-Mini`** (`rh3l-fp8`) | `ON` | `257.1` / **`218.9`** (`+7.3%` vs `204.1` scout) | 2,643.9 / 2,153.3 | `128/128`, `0.000000` | `201.1 W` / `46 / 50 C` | `C1`: `cmxv67i12008epc01nghlwnm9` |
+| **`nokeepai/Inkling-2-Mini-Prime`** (`rh3l-bf16`) | `OFF` | `167.7` / **`279.1`** (`+3.6%` vs `269.5` scout) | 2,637.4 / 2,084.9 | `128/128`, `0.000000` | `201.8 W` / `45 / 48 C` | `C1`: `cmxv67ixf008ipc01kvmsb19q` |
+
+Controlled `splits=4` `f7` ablation showed `#75861` itself is roughly neutral on 36-SM RTX 5060 Ti: Base `rh3l-fp8` `#75861=0` scored `253.9 R1 / 204.8 C1` (vs `257.1 / 218.9` ON), while Prime `rh3l-bf16` `#75861=1` scored `164.5 R1 / 232.1 C1` (vs `167.7 / 279.1` OFF). `splits=9` probes trailed (`244.7/229.2` Base FP8, `164.6/260.3` Prime BF16, `167.3/228.7` Prime FP8). The verified `C1` gains come from the combined `humming v0.1.21.post1` + `PR#75384` + `_w13_align_cache` stack paired with higher `C1` draft acceptance (`41.99%` Base, `54.17%` Prime).
+
 ### Dec 15, 2026: `1x` & `2x RTX 5060 Ti 16 GB` (SM120) Verified Benchmarks (`stock 180 W/card`, `0` Xids)
 
 Both RTX 5060 Ti 16 GB cards (`36` SMs, `16,384 MiB` ReBAR, `393.3/393.6 GB/s` 1 GiB D2D) ran at stock `180 W` power limit (`360 W` total, zero OC/UV) with live `P0 14,001 MHz` GDDR7 (`CudaNoStablePerfLimit`, `0x166c5e=0`). Dual-card runs used `PCIe Gen4 x8` under a shared root complex (`PHB`, host Gen4 limit) with patched `595.112.07-p2p` BAR1-P2P (`14.05 GB/s` uni and serialized combined bi). Offloaded overflow experts, embeddings, and THP UVA tables sat on 8-channel DDR4-2667 ECC host RAM (`~170.7 GB/s` theoretical; dual-channel desktop RAM will see slower host-offload bandwidth). All 6 runs below are odd `7-iter` `b=1`, `out=1024`, Thinking ON, `verifiedRun=True`, `APPROVED`:
